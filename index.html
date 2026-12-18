@@ -1894,7 +1894,7 @@
     try {
       const u = new SpeechSynthesisUtterance(text);
       if (speech.voice) u.voice = speech.voice;
-      u.rate = 0.93; u.pitch = 1.0;
+      u.rate = 0.93 * (ML.wlVoiceRate?.() ?? 1); u.pitch = 1.0;
       u.onend = speechDone; u.onerror = speechDone;
       speechSynthesis.speak(u);
     } catch (e) { /* speech is optional */ }
@@ -1911,6 +1911,8 @@
       if (!e || !vo.ctx) throw new Error('no clip');
       const buf = await voiceBuffer(e[0]);
       if (tok !== speech.token) return;
+      const alt = ML.wlVoice?.(VOICE_DIR + e[0], e[1], e[2]);
+      if (alt) { alt.onended = () => { if (vo.src === alt) { vo.src = null; speechDone(); } }; vo.src = alt; return; }
       const src = vo.ctx.createBufferSource();
       src.buffer = buf; src.connect(vo.ctx.destination);
       src.onended = () => { if (vo.src === src) { vo.src = null; speechDone(); } };
@@ -2557,12 +2559,16 @@
     // A scene that owns pause (the Lab) keeps its clock: its onPlay(p) pauses only its own player, so the editor's
     // flows, the coach and the stage's idle life keep animating. Chapters never set ownsPause: unchanged for them.
     // state.frozen: set only by the test hook ML._pause on such a scene (a still frame for tools; see hook 14).
-    const dt = (state.playing || (state.inst?.ownsPause && !state.frozen)) ? raw * SPEEDS[state.speedIdx] : 0;
+    const dt = (state.playing || (state.inst?.ownsPause && !state.frozen)) ? raw * (ML.speedRate ?? SPEEDS[state.speedIdx]) : 0;
     // LAB-HOOK 17 END
+    const inst = state.inst, nSub = ML.wlSteps?.(dt) || 1;
+    if (nSub > 1 && inst && ctx) { for (let k = 0; k < nSub; k++) { state.t += dt / nSub; try { inst.update?.(dt / nSub, state.t); } catch (e) { console.error(e); inst.update = null; } } }
+    else {
     state.t += dt;
-    const inst = state.inst;
     if (!inst || !ctx) return;
     try { inst.update?.(dt, state.t); } catch (e) { console.error(e); inst.update = null; }
+    }
+    if (!inst || !ctx) return;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.clearRect(0, 0, W, H);
     try { inst.draw?.(ctx); } catch (e) { console.error(e); inst.draw = null; }
@@ -96427,4 +96433,212 @@ button.lf-chip { cursor: pointer; }
 })();
 </script>
 <!-- WML-FIVE:END -->
+<!-- WML-SPEED:BEGIN — playback speed (0.5×, 1×, 1.5×, 2×). The old speed button (a ">>" arrow that cycled slow /
+     normal / fast) becomes a button that shows the speed, and a tap opens a small menu to pick one. The choice is saved.
+     Four small core edits (edits.json) read ML.speedRate and ML.wlSteps (the scene clock), ML.wlVoice (narration clips at the same speed,
+     pitch kept) and ML.wlVoiceRate (the browser's own voice); each uses ?. so the page is unchanged without this block. -->
+<style id="wls-css">
+  #speed .wls-x { font: 700 15px/1 Fredoka, system-ui, sans-serif; letter-spacing: -0.02em; pointer-events: none; }
+  html body .app:not(.lab) > .transport #speed .wls-x { font-size: 14px; }
+  #speed.wls-off { box-shadow: inset 0 0 0 2.5px var(--spark); }
+  .wls-menu { position: fixed; z-index: 70; transform: translate(-50%, -100%); background: var(--slate); color: var(--ink);
+    border-radius: 18px; padding: 10px 10px 10px; box-shadow: 0 18px 44px rgba(22,33,43,.26), inset 0 0 0 1px var(--grid);
+    display: grid; gap: 8px; font-family: Fredoka, system-ui, sans-serif; }
+  .wls-menu[hidden] { display: none; }
+  .wls-menu .wls-h { margin: 0 4px; font: 600 13px/1.2 Fredoka, system-ui, sans-serif; color: var(--ink-soft); }
+  .wls-menu .wls-row { display: flex; gap: 6px; }
+  .wls-menu button { all: unset; box-sizing: border-box; cursor: pointer; min-width: 62px; padding: 8px 6px 7px; border-radius: 14px;
+    display: grid; justify-items: center; gap: 3px; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--grid); }
+  .wls-menu button b { font: 700 17px/1 Fredoka, system-ui, sans-serif; }
+  .wls-menu button span { font: 500 11.5px/1 Fredoka, system-ui, sans-serif; color: var(--ink-soft); }
+  .wls-menu button:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+  .wls-menu button:focus-visible { outline: 2.5px solid var(--ring); outline-offset: 2px; }
+  .wls-menu button[aria-checked="true"] { background: var(--ink); color: var(--ground); box-shadow: none; }
+  .wls-menu button[aria-checked="true"] span { color: inherit; opacity: .8; }
+  .wls-toast { position: fixed; z-index: 70; left: 50%; bottom: 96px; transform: translateX(-50%); pointer-events: none;
+    background: var(--ink); color: var(--ground); font: 600 14px/1 Fredoka, system-ui, sans-serif; padding: 9px 14px;
+    border-radius: 999px; box-shadow: 0 8px 22px rgba(0,0,0,.22); opacity: 0; transition: opacity .15s; }
+  .wls-toast.on { opacity: 1; }
+  @media (max-width: 380px) { .wls-menu button { min-width: 54px; } }
+</style>
+<script id="wls-js">
+(() => {
+  'use strict';
+  if (!window.ML || !ML.stage || window.ML.wlSpeed) return;
+  const RATES = [0.5, 1, 1.5, 2], NAMES = ['slow', 'normal', 'fast', 'fastest'];
+  const BASE = 0.6;   // the core's "normal" pace (60% of the pace the chapters were first timed at) is 1×
+  const fmt = (r) => String(r) + '\u00d7';
+  let rate = 1;
+  try {
+    const v = parseFloat(localStorage.getItem('wml-rate'));
+    if (RATES.includes(v)) rate = v;
+    else { const o = localStorage.getItem('wml-speed'); if (o !== null) rate = [0.5, 1, 1.5][+o] || 1; }   // the old button's choice
+  } catch (e) {}
+
+  // ---------- the button: same place, same size; it shows the speed and opens the menu
+  const old = document.getElementById('speed');
+  if (!old) return;
+  const btn = old.cloneNode(false);   // a clone drops the core's click handler (it cycled slow / normal / fast)
+  old.replaceWith(btn);
+  btn.setAttribute('aria-haspopup', 'true'); btn.setAttribute('aria-expanded', 'false');
+  btn.title = 'Playback speed';
+
+  const menu = document.createElement('div');
+  menu.className = 'wls-menu'; menu.id = 'wlsMenu'; menu.hidden = true;
+  menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Playback speed');
+  menu.innerHTML = '<p class="wls-h">Playback speed</p><div class="wls-row">' +
+    RATES.map((r, i) => `<button type="button" role="menuitemradio" data-r="${r}" aria-label="${fmt(r)} ${NAMES[i]}"><b>${fmt(r)}</b><span>${NAMES[i]}</span></button>`).join('') + '</div>';
+  document.body.appendChild(menu);
+  const opts = [...menu.querySelectorAll('button')];
+
+  const toastEl = document.createElement('div');
+  toastEl.className = 'wls-toast'; toastEl.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(toastEl);
+  let toastT = 0;
+  function toast(text) {
+    toastEl.textContent = text; toastEl.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('on'), 1300);
+  }
+
+  function render() {
+    const i = RATES.indexOf(rate);
+    btn.innerHTML = `<span class="wls-x">${fmt(rate)}</span>`;
+    btn.setAttribute('aria-label', `Speed ${fmt(rate)} (${NAMES[i]}). Change speed`);
+    btn.classList.toggle('wls-off', rate !== 1);
+    opts.forEach((o) => o.setAttribute('aria-checked', String(+o.dataset.r === rate)));
+  }
+  function setRate(r, how) {
+    if (!RATES.includes(r)) return;
+    rate = r;
+    ML.speedRate = BASE * r;
+    try {
+      localStorage.setItem('wml-rate', String(r));
+      localStorage.setItem('wml-speed', String(r < 1 ? 0 : r === 1 ? 1 : 2));   // keeps the old key sensible
+    } catch (e) {}
+    if (aud) aud.playbackRate = r;
+    render();
+    const live = document.getElementById('live');
+    if (how && live) live.textContent = `Speed ${fmt(r)}`;
+    if (how === 'toast') toast(`Speed ${fmt(r)} \u00b7 ${NAMES[RATES.indexOf(r)]}`);
+  }
+
+  const shown = () => !!btn.offsetParent && !document.querySelector('.app')?.classList.contains('lab');
+  function place() {
+    const r = btn.getBoundingClientRect(), w = menu.offsetWidth || 280, m = 8;
+    const x = Math.max(w / 2 + m, Math.min(innerWidth - w / 2 - m, r.left + r.width / 2));
+    menu.style.left = x + 'px'; menu.style.top = (r.top - 10) + 'px';
+  }
+  function openMenu() {
+    menu.hidden = false; place(); btn.setAttribute('aria-expanded', 'true');
+    (opts.find((o) => +o.dataset.r === rate) || opts[1]).focus({ preventScroll: true });
+  }
+  function closeMenu(focusBtn) {
+    if (menu.hidden) return;
+    menu.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    if (focusBtn) btn.focus({ preventScroll: true });
+  }
+  btn.addEventListener('click', () => {
+    unlock();
+    if (!shown()) {   // the Lab's "More" menu presses this button while it is hidden: step to the next speed
+      setRate(RATES[(RATES.indexOf(rate) + 1) % RATES.length], 'toast'); return;
+    }
+    if (menu.hidden) openMenu(); else closeMenu(false);
+  });
+  menu.addEventListener('click', (e) => {
+    const o = e.target.closest('button[data-r]'); if (!o) return;
+    unlock(); setRate(+o.dataset.r, 'live'); closeMenu(true);
+  });
+  menu.addEventListener('keydown', (e) => {
+    const i = opts.indexOf(document.activeElement);
+    if (e.key === 'Escape') { closeMenu(true); e.preventDefault(); e.stopPropagation(); }
+    else if ((e.key === 'ArrowRight' || e.key === 'ArrowDown') && i >= 0) { opts[(i + 1) % opts.length].focus(); e.preventDefault(); e.stopPropagation(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowUp') && i >= 0) { opts[(i + opts.length - 1) % opts.length].focus(); e.preventDefault(); e.stopPropagation(); }
+    else if (e.key === 'Tab') closeMenu(false);
+  });
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) closeMenu(false); }, true);
+  window.addEventListener('resize', () => { if (!menu.hidden) place(); });
+  // keys: < slower, > faster (the core's own keys are ← → space R)
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== '<' && e.key !== '>') return;
+    const t = e.target;
+    if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable || t.closest?.('#lab, #labPop, .cm-editor'))) return;
+    const i = RATES.indexOf(rate), j = Math.max(0, Math.min(RATES.length - 1, i + (e.key === '>' ? 1 : -1)));
+    if (j !== i) setRate(RATES[j], 'toast'); else toast(`Speed ${fmt(rate)}`);
+    e.preventDefault();
+  });
+
+  // ---------- narration at the same speed. The core plays each recorded line from the chapter's clip file; at 1× it keeps
+  // doing exactly that. At other speeds the line plays through one <audio> element with the pitch kept, so the voice
+  // keeps up with the pictures and captions instead of falling behind and skipping lines.
+  let aud = null, cur = null, broken = false, unlocked = false;
+  const SILENT = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+  function audio() {
+    if (!aud) {
+      aud = new Audio(); aud.preload = 'auto';
+      aud.preservesPitch = true; aud.mozPreservesPitch = true; aud.webkitPreservesPitch = true;
+    }
+    return aud;
+  }
+  function unlock() {   // run on a tap (voice button, speed button): phones only let a page play sound after one
+    broken = false;   // a tap gives the faster voice another try after a refusal
+    if (unlocked || cur) return;
+    const a = audio();
+    try {
+      a.src = SILENT; a.muted = true;
+      const p = a.play();
+      unlocked = true;
+      if (p && p.then) p.then(() => { a.pause(); a.muted = false; }, () => { a.muted = false; unlocked = false; });
+      else a.muted = false;
+    } catch (e) { a.muted = false; }
+  }
+  document.getElementById('sound')?.addEventListener('click', unlock);
+
+  ML.wlVoice = (url, start, dur) => {
+    if (rate === 1 || broken || !(dur > 0)) return null;
+    const a = audio();
+    if (cur) cur.stop();
+    const h = { onended: null, stop() { finish(false); } };
+    const endAt = start + dur;
+    let fin = false, tm = 0, safety = 0;
+    const finish = (fire) => {
+      if (fin) return;
+      fin = true; clearTimeout(tm); clearTimeout(safety);
+      a.removeEventListener('loadedmetadata', go); a.removeEventListener('playing', tick);
+      try { a.pause(); } catch (e) {}
+      if (cur === h) cur = null;
+      if (fire && h.onended) h.onended();
+    };
+    function tick() {   // stop at the line's end; checks get closer as it nears
+      clearTimeout(tm);
+      if (fin) return;
+      const left = (endAt - a.currentTime) / (a.playbackRate || 1);
+      if (left <= 0.012 || a.ended) finish(true);
+      else tm = setTimeout(tick, Math.min(250, left * 1000));
+    }
+    function go() {
+      if (fin) return;
+      try { a.currentTime = start; } catch (e) {}
+      a.playbackRate = rate; a.muted = false;
+      a.addEventListener('playing', tick);
+      const p = a.play();
+      if (p && p.catch) p.catch(() => { if (!fin) { broken = true; finish(true); } });   // refused: the core plays lines at 1× until the next tap
+      safety = setTimeout(() => finish(true), (dur / Math.min(rate, 1)) * 1000 + 5000);
+    }
+    const abs = new URL(url, location.href).href;
+    cur = h;
+    if (a.src !== abs) { a.src = abs; a.addEventListener('loadedmetadata', go); a.load(); }
+    else if (a.readyState < 1) a.addEventListener('loadedmetadata', go);
+    else go();
+    return h;
+  };
+  // above 1× the core splits each frame's time into this many updates, so no update is bigger than it would be at 1×
+  ML.wlSteps = (dt) => (dt > 0 && rate > 1 ? Math.ceil(rate - 1e-9) : 1);
+  ML.wlVoiceRate = () => Math.max(0.5, Math.min(2, rate));   // the browser's own voice, when a line has no recording
+
+  ML.wlSpeed = { get rate() { return rate; }, rates: RATES, set: (r) => setRate(r, 'live'), get _audio() { return aud; } };
+  setRate(rate);
+})();
+</script>
+<!-- WML-SPEED:END -->
 </body></html>
