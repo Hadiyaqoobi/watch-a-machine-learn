@@ -5755,6 +5755,7 @@
         earIcon(ctx, L.mapX + S - is, L.xAxis.iconY, true, hi.ear);
         sizeIcon(ctx, L.yAxis.iconX, L.mapY + S - is, false, hi.size);
         sizeIcon(ctx, L.yAxis.iconX, L.mapY + is, true, hi.size);
+        ML.wl5Axes?.(ctx, L.mapX + S / 2, L.xAxis.iconY, S - 4.6 * is, L.yAxis.iconX, L.mapY + S / 2, S - 4.6 * is);
       }
       function focusSet() {
         const m = mysteries.find((q) => q.phase === 'think' || q.phase === 'predict');
@@ -7084,6 +7085,7 @@
         earIcon(ctx, x0 + S - is, A.xIcon, true);
         sizeIcon(ctx, A.yIcon, y0 + S - is, false);
         sizeIcon(ctx, A.yIcon, y0 + is, true);
+        ML.wl5Axes?.(ctx, x0 + S / 2, A.xIcon, S - 4.6 * is, A.yIcon, y0 + S / 2, S - 4.6 * is);
       }
 
       // ---------------------------------------------------------------- drawing helpers
@@ -7918,7 +7920,7 @@
       // ------------------------------------------------------------ data
       function genData(seed) {
         const rng = ML.rng(seed);
-        const th = rng.range(0, TAU), dx = Math.cos(th), dy = Math.sin(th), px = -dy, py = dx;
+        const th = 0.75 * Math.PI + rng.range(-0.35, 0.35), dx = Math.cos(th), dy = Math.sin(th), px = -dy, py = dx;
         const sep = rng.range(0.4, 0.48);
         const blobs = [[], []];
         for (let c = 0; c < 2; c++) {
@@ -9065,6 +9067,7 @@
           const q = active;
           plane.frame(ctx);
           drawField(ctx);
+          ML.wl5AxesInside?.(ctx, plane.x0, plane.y0, plane.s);
 
           // who is lit / dimmed right now
           lit.fill(0); bump.fill(0);
@@ -10108,6 +10111,7 @@
 
       function drawMap(ctx) {
         plane.frame(ctx);
+        ML.wl5AxesInside?.(ctx, plane.x0, plane.y0, plane.s);
         if (!T) return;
         const d = descent && !descent.finished ? descent : null;
         // under the animals: tints, lines and the focus veil (all clipped to the map)
@@ -10491,6 +10495,7 @@
             ctx.restore();
           }
         }
+        if (n.split) ML.wl5TreeQ?.(ctx, n.split.axis, bw, bh, clamp(n.cut * 1.6 - 0.3));
         drawBar(ctx, n, bw, bh);
         if (n.ok > 0) ML.draw.badge(ctx, bw / 2 - 2, -bh / 2 + 2, Math.max(6, bh * 0.14) * E.back(n.ok), true);
         ctx.restore();
@@ -95886,4 +95891,540 @@ button.lf-chip { cursor: pointer; }
   })();
 </script>
 
+<!-- WML-FIVE:BEGIN — five learning upgrades as one add-on (labelled controls, plain-words opening card, guess before
+     the reveal, chapter parts you can jump to, words on the part-1 maps). It only adds to the page: it reads the core's
+     public hooks (ML.stage, ML.info, ML._current, ML.restart, ML._fastForward) and the page's own elements. Remove this
+     block and the page is exactly as before (the four small scene edits call its helpers with ?. and draw nothing). -->
+<style id="wml5-css">
+  /* ---------- 1. labelled controls ---------- */
+  .tray .slider { position: relative; }
+  .tray .slider .wl-sl { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); max-width: calc(100% - 20px);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+    font: 600 11.5px/1 Fredoka, system-ui, sans-serif; color: var(--ink-soft); background: var(--surface);
+    padding: 3px 8px 3px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--grid); }
+  .tray .slider .wl-sl b { color: var(--ink); font-weight: 700; }
+  .tray .slider .wl-sl:empty { display: none; }
+  @media (max-width: 640px) { html body .app:not(.lab) .tray .slider .wl-sl { top: -8px; font-size: 10.5px; padding: 2px 7px; } }
+  .tray .tool { position: relative; }
+  .wl-tip { position: fixed; z-index: 60; pointer-events: none; transform: translate(-50%, -100%);
+    font: 600 13px/1.25 Fredoka, system-ui, sans-serif; color: var(--ground); background: var(--ink);
+    padding: 6px 10px; border-radius: 10px; max-width: min(280px, 80vw); text-align: center;
+    box-shadow: 0 8px 22px rgba(0,0,0,.22); opacity: 0; transition: opacity .12s; }
+  .wl-tip.on { opacity: 1; }
+
+  /* ---------- 2. plain-words opening card ---------- */
+  .mission .wl-mis { margin: 0; }
+  .mission .wl-idea { font-size: 16.5px; line-height: 1.4; }
+  .mission .wl-real { font-size: 14px; line-height: 1.4; color: var(--ink-soft); }
+  .mission .wl-real b { color: var(--ink); font-weight: 600; }
+  .mission .wl-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; font-size: 13px; }
+  .mission .wl-watch .lbl { font-weight: 600; color: var(--ink-soft); margin-right: 2px; }
+  .mission .wl-watch .st { background: color-mix(in srgb, var(--spark) 28%, var(--surface)); border-radius: 999px; padding: 3px 9px; font-weight: 600; }
+  .mission .wl-watch .ar { color: var(--ink-soft); }
+  .mission .wl-eng { all: unset; cursor: pointer; font: 600 13px/1.3 Fredoka, system-ui, sans-serif; color: var(--ink-soft);
+    border-top: 1px solid var(--grid); padding-top: 8px; display: block; }
+  .mission .wl-eng::before { content: '▸ '; }
+  .mission.wl-eng-open .wl-eng::before { content: '▾ '; }
+  .mission .wl-eng:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  .mission.wl-plain:not(.labcard):not(.wl-eng-open) #misFacts { display: none; }
+  .mission.wl-plain:not(.labcard) h2#misGoal { font-size: 20px; }
+  .mission.labcard .wl-mis, .mission.labcard .wl-eng { display: none; }
+  @media (max-width: 640px) {
+    html body .app:not(.lab) .mission.wl-plain:not(.labcard) h2#misGoal { font-size: 17px; }
+    html body .app:not(.lab) .mission .wl-idea { font-size: 14.5px; line-height: 1.35; }
+    html body .app:not(.lab) .mission .wl-real { font-size: 13px; }
+    html body .app:not(.lab) .mission .wl-watch { font-size: 12px; }
+  }
+  @media (max-width: 640px) and (max-height: 700px) {
+    html body .app:not(.lab) .mission .wl-real { display: none; }
+  }
+
+  /* ---------- 3. guess before the reveal ---------- */
+  .wl-ask { position: absolute; z-index: 8; left: 50%; top: 14px; transform: translateX(-50%); width: min(470px, calc(100% - 24px));
+    box-sizing: border-box; background: var(--slate); color: var(--ink); border-radius: 20px; padding: 15px 16px 14px;
+    box-shadow: 0 24px 60px rgba(22,33,43,.28); display: grid; gap: 10px; animation: wl-in .22s ease; }
+  .wl-ask .tag { font: 600 11px/1 Fredoka, system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
+  .wl-ask .q { font: 600 17px/1.3 Fredoka, system-ui, sans-serif; margin: 0; text-wrap: balance; }
+  .wl-ask .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .wl-ask .row button { flex: 1 1 120px; border: none; border-radius: 999px; padding: 11px 12px; cursor: pointer;
+    font: 600 14.5px/1.15 Fredoka, system-ui, sans-serif; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--grid); }
+  .wl-ask .row button:hover, .wl-ask .row button:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); outline: none; }
+  .wl-ask .skip { justify-self: end; all: unset; cursor: pointer; font: 500 12.5px/1 Fredoka, system-ui, sans-serif; color: var(--ink-soft); padding: 2px 4px; }
+  .wl-res { position: absolute; z-index: 8; right: 12px; top: 12px; max-width: min(320px, calc(100% - 24px)); box-sizing: border-box;
+    background: var(--ink); color: var(--ground); border-radius: 16px; padding: 10px 14px; animation: wl-in .22s ease;
+    font: 600 14px/1.35 Fredoka, system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .wl-res .you { color: var(--spark); }
+  .wl-res .why { font-weight: 500; opacity: .9; }
+  @media (max-width: 640px) {
+    html body .app:not(.lab) .wl-ask { top: 8px; padding: 12px 12px 10px; gap: 8px; border-radius: 16px; }
+    html body .app:not(.lab) .wl-ask .q { font-size: 15.5px; }
+    html body .app:not(.lab) .wl-ask .row button { padding: 10px; font-size: 13.5px; flex-basis: 90px; }
+    html body .app:not(.lab) .wl-res { left: 8px; right: 8px; top: 8px; max-width: none; font-size: 13px; }
+  }
+  @keyframes wl-in { from { opacity: 0; transform: translate(var(--wl-tx, 0), -6px); } to { opacity: 1; } }
+  .wl-ask { --wl-tx: -50%; }
+  .wl-ask.side-l { left: 14px; transform: none; --wl-tx: 0; width: min(400px, calc(46% - 14px)); }
+  .wl-ask.side-r { left: auto; right: 14px; transform: none; --wl-tx: 0; width: min(400px, calc(46% - 14px)); }
+  @media (max-width: 640px) {
+    html body .app:not(.lab) .wl-ask, html body .app:not(.lab) .wl-ask.side-l, html body .app:not(.lab) .wl-ask.side-r { top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; transform: none; --wl-tx: 0; }
+    html body .app:not(.lab) .wl-ask.ph-bottom { top: auto; bottom: 8px; }
+    html body .app:not(.lab) .wl-ask .tag { display: none; }
+  }
+
+  /* ---------- 4. parts you can jump to ---------- */
+  .cap { position: relative; }
+  #capSteps li { cursor: pointer; }
+  #capSteps li:hover { text-decoration: underline; text-underline-offset: 2px; }
+  #capSteps li.wl-seen:not(.on) { color: var(--ink); }
+  .wl-prog { position: absolute; left: 14px; right: 14px; bottom: 0; height: 12px; cursor: pointer; touch-action: none; }
+  .wl-prog[hidden] { display: none; }
+  .wl-prog .rail { position: absolute; left: 0; right: 0; bottom: 3px; height: 3px; border-radius: 3px; background: var(--grid); overflow: hidden; }
+  .wl-prog .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--spark); border-radius: 3px; }
+  .wl-prog .tick { position: absolute; bottom: 1px; width: 2px; height: 7px; margin-left: -1px; border-radius: 1px; background: var(--ink-soft); opacity: .55; }
+  .wl-prog:hover .rail { height: 5px; bottom: 2px; }
+  @media (max-width: 640px) {
+    html body .app:not(.lab) .wl-prog { bottom: -6px; left: 20px; right: 20px; }
+    html body .app:not(.lab) .wl-prog .tick { height: 5px; bottom: 2px; }
+  }
+  .wl-jump { position: absolute; z-index: 9; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--ink); color: var(--ground);
+    font: 600 14px/1 Fredoka, system-ui, sans-serif; padding: 10px 16px; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+
+  /* ---------- 4b. a word is highlighted the first time; later it is plain (less yellow to scan) ---------- */
+  #capText .term.wl-again { background: none; box-shadow: none; padding: 0; font-weight: inherit; color: inherit;
+    text-decoration: underline dotted color-mix(in srgb, var(--ink-soft) 60%, transparent); text-underline-offset: 3px; }
+</style>
+<script id="wml5-js">
+(() => {
+  'use strict';
+  if (!window.ML || !ML.stage) return;
+  const $ = (s, r = document) => r.querySelector(s);
+  const cur = () => { try { return ML._current().id; } catch (e) { return null; } };
+  const isPlaying = () => { try { return !!ML._current().playing; } catch (e) { return false; } };
+  const press = (id) => document.getElementById(id)?.click();
+  const pause = () => { if (isPlaying()) press('play'); };
+  const play = () => { if (!isPlaying()) press('play'); };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const W5 = (ML.wl5 = { ff: false });
+
+  /* =====================================================================================================
+     1. Labelled controls: every slider shows its name and value; every button says what it does on hover,
+        on keyboard focus and when tapped.
+     ===================================================================================================== */
+  const HIDE_VAL = /^(Top-k: how many of the best|β|KV heads|Scrub|Jump to noise)/;
+  function sliderText(inp) {
+    const full = (inp.getAttribute('aria-label') || '').trim();
+    if (!full) return '';
+    const k = full.indexOf(':');
+    let name = (k > 0 ? full.slice(0, k) : full).trim();
+    const rest = k > 0 ? full.slice(k + 1).trim() : '';
+    if (name.length > 34) name = name.slice(0, 32).replace(/\s+\S*$/, '') + '…';
+    const v = +inp.value, mn = +inp.min, mx = +inp.max, st = +inp.step || 1;
+    let val = null;
+    if (/^Loss scale/.test(full)) val = `2<sup>${Math.round(v)}</sup>`;
+    else if (/^Alarm line/.test(full)) val = `${Math.round(v * 1000) / 10}th percentile`;
+    else if (!HIDE_VAL.test(full)) {
+      // an index slider whose label lists its choices ("1, 2, 4 or 8"): show the choice, not the index
+      const items = rest.replace(/\s*\(.*?\)/g, '').split(/,\s*|\s+or\s+/).map((s) => s.trim()).filter(Boolean);
+      const n = Math.round((mx - mn) / st) + 1;
+      if (st >= 1 && /\bor\b/.test(rest) && items.length === n && n > 1) val = esc(items[Math.round((v - mn) / st)] || '');
+      else if (/\bor\b/.test(rest) && st >= 1 && mn === 0 && n > 1 && items.length !== n) val = null;   // a list we cannot map
+      else { const d = st >= 1 ? 0 : Math.min(3, Math.max(0, Math.ceil(-Math.log10(st) - 1e-9))); val = v.toFixed(d); }
+    }
+    return esc(name) + (val != null && val !== '' ? `: <b>${val}</b>` : '');
+  }
+  function syncTray() {
+    const tray = document.getElementById('tray'); if (!tray) return;
+    let any = false;
+    tray.querySelectorAll('.slider').forEach((w) => {
+      const inp = w.querySelector('input[type=range]'); if (!inp) return;
+      let lab = w.querySelector(':scope > .wl-sl');
+      if (!lab) { lab = document.createElement('span'); lab.className = 'wl-sl'; lab.setAttribute('aria-hidden', 'true'); w.appendChild(lab); }
+      const h = sliderText(inp);
+      if (lab.innerHTML !== h) lab.innerHTML = h;
+      if (h && getComputedStyle(w).display !== 'none') any = true;
+    });
+    tray.classList.toggle('wl-has-sl', any);
+  }
+  setInterval(syncTray, 250);
+  document.addEventListener('input', (e) => { if (e.target?.closest?.('#tray')) syncTray(); }, true);
+  // button tips
+  const tip = document.createElement('div'); tip.className = 'wl-tip'; tip.setAttribute('aria-hidden', 'true'); document.body.appendChild(tip);
+  let tipTimer = 0;
+  function showTip(b, ms) {
+    const t = b.getAttribute('aria-label'); if (!t) return;
+    const on = b.getAttribute('aria-pressed');
+    tip.textContent = t + (b.dataset.group ? '' : on === 'true' ? ' (on)' : on === 'false' ? ' (off)' : '');
+    const r = b.getBoundingClientRect();
+    tip.style.left = Math.max(12 + 0, Math.min(innerWidth - 12, r.left + r.width / 2)) + 'px';
+    tip.style.top = (r.top - 8) + 'px';
+    tip.classList.add('on');
+    clearTimeout(tipTimer); if (ms) tipTimer = setTimeout(hideTip, ms);
+    // keep it inside the window
+    const tr = tip.getBoundingClientRect();
+    if (tr.left < 6) tip.style.left = (parseFloat(tip.style.left) + 6 - tr.left) + 'px';
+    if (tr.right > innerWidth - 6) tip.style.left = (parseFloat(tip.style.left) - (tr.right - innerWidth + 6)) + 'px';
+  }
+  function hideTip() { tip.classList.remove('on'); }
+  const toolOf = (e) => e.target?.closest?.('#tray .tool');
+  document.addEventListener('pointerover', (e) => { const b = toolOf(e); if (b && e.pointerType === 'mouse') showTip(b); });
+  document.addEventListener('pointerout', (e) => { const b = toolOf(e); if (b && e.pointerType === 'mouse') hideTip(); });
+  document.addEventListener('focusin', (e) => { const b = toolOf(e); if (b && b.matches(':focus-visible')) showTip(b); });
+  document.addEventListener('focusout', (e) => { if (toolOf(e)) hideTip(); });
+  document.addEventListener('click', (e) => { const b = toolOf(e); if (b) setTimeout(() => showTip(b, 1700), 0); });
+
+  /* =====================================================================================================
+     2. Plain-words opening card: the plain idea, a real-life example and the steps to watch for come first;
+        the engineer facts fold under "For engineers".
+     ===================================================================================================== */
+  const card = document.getElementById('mission');
+  function reworkCard() {
+    if (!card || card.hidden) return;
+    card.querySelectorAll('.wl-mis, .wl-eng').forEach((n) => n.remove());
+    card.classList.remove('wl-plain', 'wl-eng-open');
+    if (card.classList.contains('labcard')) return;
+    const id = cur(), info = (ML.info || {})[id];
+    if (!info || !info.idea) return;
+    const facts = card.querySelector('#misFacts'); if (!facts) return;
+    const steps = [...document.querySelectorAll('#capSteps li')].map((li) => li.textContent.trim()).filter(Boolean);
+    const add = (tag, cls, html) => { const el = document.createElement(tag); el.className = 'wl-mis ' + cls; el.innerHTML = html; return el; };
+    const nodes = [add('p', 'wl-idea', ML.captionHTML(info.idea))];
+    if (info.real) nodes.push(add('p', 'wl-real', '<b>In real life:</b> ' + ML.captionHTML(info.real)));
+    if (steps.length > 1) nodes.push(add('p', 'wl-watch', '<span class="lbl">Watch for</span>' + steps.map((s) => `<span class="st">${esc(s)}</span>`).join('<span class="ar" aria-hidden="true">→</span>')));
+    const eng = document.createElement('button'); eng.type = 'button'; eng.className = 'wl-eng';
+    eng.setAttribute('aria-expanded', 'false'); eng.setAttribute('aria-controls', 'misFacts');
+    eng.textContent = 'For engineers: task, model, input, output, data';
+    eng.addEventListener('click', () => { const o = card.classList.toggle('wl-eng-open'); eng.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+    facts.before(...nodes, eng);
+    card.classList.add('wl-plain');
+  }
+  if (card) {
+    new MutationObserver(() => { if (!card.hidden) reworkCard(); })
+      .observe(card, { attributes: true, attributeFilter: ['hidden'] });
+    reworkCard();
+  }
+
+  /* =====================================================================================================
+     3. Guess before the reveal: once per chapter, at the moment before its main result, the scene pauses and
+        asks for a guess; when the result shows, a note puts the guess next to what happened.
+        ask/reveal match the caption text. pick: index of the right choice, or a function of the reveal caption.
+     ===================================================================================================== */
+  const G = {
+    sorter: { ask: /Test: new animals/, q: 'The knobs are locked now, and new animals it has never seen are coming. Will it sort every one of them right?', c: ['Yes, all of them', 'No, at least one fools it'],
+      reveal: /fools it|new ones are right/i, pick: (t) => (/fools it/i.test(t) ? 1 : 0), why: ['All new ones went to the right bin.', 'One new animal fooled it, so it goes back to practice.'] },
+    features: { side: 'l', ask: /has no label\. Cat or dog/, q: 'This new animal has no label. Look where it landed on the map. Cat or dog?', c: ['Cat', 'Dog'],
+      reveal: /guesses (cat|dog)/i, pick: (t) => (/guesses cat/i.test(t) ? 0 : 1), why: ['Most dots near it are cats.', 'Most dots near it are dogs.'] },
+    line: { side: 'r', ask: /first line is a guess/, q: 'Every mistake will pull the line a little. What happens to the number of mistakes?', c: ['It goes down', 'It goes up', 'It stays the same'],
+      reveal: /fewer oops|training curve drops/i, pick: 0, why: 'Each pull fixes one mistake, so the oops meter falls.' },
+    neighbors: { side: 'r', ask: /Who is closest\?/, q: 'Its 5 closest neighbors will vote. Look around the "?". Cat or dog?', c: ['Cat', 'Dog'],
+      reveal: /majority vote says (cat|dog)/i, pick: (t) => (/says cat/i.test(t) ? 0 : 1), why: ['More of the 5 nearest were cats.', 'More of the 5 nearest were dogs.'] },
+    tree: { side: 'r', ask: /how mixed the sides are/, q: 'Which split is better: one that leaves each side mostly one kind, or half and half?', c: ['Mostly one kind', 'Half and half'],
+      reveal: /shorter bar wins/i, pick: 0, why: 'A shorter bar means a purer side, so that split wins.' },
+    network: { ask: /flow forward: the forward pass/, q: 'This animal flows through the untrained network. Will it come out right?', c: ['Right', 'Wrong'],
+      reveal: /Red blame flows back/i, pick: 1, why: 'It was wrong, so blame flows back and the weights change.' },
+    downhill: { ask: /^Now giant steps/, q: 'Now giant steps, from the same start. What happens?', c: ['It reaches the bottom fast', 'It jumps past the bottom'],
+      reveal: /jump past the bottom/i, pick: 1, why: 'Too big a step overshoots and flies out: it diverges.' },
+    wiggle: { ask: /check it on new dogs/, q: 'The curve passes through every training dot. Will it fit new dogs too?', c: ['Yes', 'No'],
+      reveal: /overfitting: it memorized/i, pick: 1, why: 'It memorized the practice dots, so new ones miss.' },
+    groups: { ask: /joins the closest star/, q: 'Next, each star moves to the middle of its dots. Will some dots then switch to another star?', c: ['Yes, some switch', 'No, none switch'],
+      reveal: /some dots switch/i, pick: 0, why: 'The stars moved, so some dots are now closer to another star.' },
+    pictures: { ask: /^Test: new drawings/, q: 'Now drawings it has never seen. Will it read them?', c: ['Yes, most of them', 'No, it only knows its practice drawings'],
+      reveal: /tallest bar is its prediction/i, pick: 0, why: 'It learned the shapes, not just the drawings it practiced on.' },
+    cnn: { ask: /Now slide the drawing/, q: 'Slide the drawing 3 squares over. Which network still reads it right?', c: ['The CNN', 'The MLP', 'Both'],
+      reveal: /CNN keeps it/i, pick: 0, why: 'The CNN uses the same knobs at every place, so a shift barely matters.' },
+    shadows: { ask: /Another new dog/, q: 'Each of this dog\'s numbers looks normal. Will it rebuild well from one number?', c: ['Yes, a small error', 'No, a huge error'],
+      reveal: /anomaly/i, pick: 1, why: 'Its numbers do not fit together, so it is flagged as an anomaly.' },
+    bigdata: { ask: /Owners add sums and counts/, q: 'Could the robots just average their four averages instead?', c: ['Yes, same answer', 'No, it comes out wrong'],
+      reveal: /mean of means/i, pick: 1, why: 'Busy slices count more, so a mean of means is off.' },
+    fast: { ask: /^4 bits: just 16 marks/, q: 'Next, 2 bits: only 4 marks on the ruler. Will accuracy hold up?', c: ['Yes, near 98%', 'No, it crashes'],
+      reveal: /Accuracy crashes/i, pick: 1, why: '4 marks are too coarse for the weights.' },
+    gan: { ask: /So far it is only noise/, q: 'The detective is untrained too. Will it score the real photo high?', c: ['High, near 1', 'Low, it doubts it'],
+      reveal: /even doubts the real one/i, pick: 1, why: 'Untrained, it cannot tell real from fake yet.' },
+    cgan: { ask: /The fake with its card/, q: 'Next: a real picture with the wrong card. Should the detective call it real or fake?', c: ['Real', 'Fake'],
+      reveal: /That should be fake/i, pick: 1, why: 'The picture must match its card, so a wrong card counts as fake.' },
+    bert: { ask: /Hide a word with \[MASK\]/, q: 'Can it guess the hidden word from the words around it?', c: ['Yes, one clear winner', 'Several words fit'],
+      reveal: /spreads its bets|Masked LM/i, pick: 1, why: 'Sofa, bed and mat all fit, so it spreads its bets.' },
+    rnn: { ask: /Now twenty steps back/, q: 'Twenty steps back: which one still remembers the first animal?', c: ['The RNN', 'The LSTM', 'Both'],
+      reveal: /RNN stays at 49%/i, pick: 1, why: 'The LSTM\'s memory line carries it; the RNN is at chance.' },
+    seq2seq: { ask: /second choice once/, q: 'Its own slip goes back in as input. Will the later words still come out right?', c: ['Yes', 'No, they go wrong'],
+      reveal: /later words go wrong/i, pick: 1, why: 'Each wrong word feeds the next one: exposure bias.' },
+    vit: { ask: /tiles have ink/, q: 'Next it shuffles the cards, stamps and all. Will its answer change?', c: ['Same answer', 'It changes'],
+      reveal: /the same answer/i, pick: 0, why: 'The position stamps travel with the cards.' },
+    autoenc: { ask: /bottleneck of just 1 number/, q: 'Squeezed to just 1 number, will smiles and frowns rebuild?', c: ['Yes', 'No, they come back flat'],
+      reveal: /comes back flat/i, pick: 1, why: 'One number keeps the open mouth, not the smile.' },
+    diffusion: { ask: /start from pure noise/, q: 'Starting from pure noise, can it draw a new smiley?', c: ['Yes', 'No'],
+      reveal: 'done', pick: 0, why: 'Step by step it removes the noise it guesses was added.' },
+    llmmade: { ask: /looks back at 'cat'/, q: 'It can finish sentences now. Ask it a question: will it answer?', c: ['It answers', 'It asks another question'],
+      reveal: /it asks another/i, pick: 1, why: 'A base model only continues text; answering comes with fine-tuning.' },
+    gpt: { ask: /add up to 100%/, q: 'Temperature 2 flattens the odds. Do odd words get more or less chance?', c: ['More', 'Less'],
+      reveal: /nonsense words get/i, pick: 0, why: 'Flatter odds give rare words more chance.' },
+    decoding: { ask: /Beam search keeps the 2 best/, q: 'Will beam search find a better sentence than greedy?', c: ['Yes, beam', 'No, greedy', 'They tie'],
+      reveal: /Beam’s sentence scores|Beam's sentence scores/i, pick: 0, why: 'Keeping 2 sentences alive found a better one.' },
+    llama: { ask: /turns by its position times/, q: 'Slide the sentence 300 tokens later. Will the attention score change?', c: ['It stays the same', 'It changes'],
+      reveal: /score stays|Only the distance counts/i, pick: 0, why: 'With RoPE only the distance between words counts.' },
+    posttrain: { ask: /^Two styles/, q: 'Next it trains with no loss mask. What will it learn to write?', c: ['Just the answer', 'The question too'],
+      reveal: /also learned to write the question|whole chat itself/i, pick: 1, why: 'Without the mask, the question\'s words count in the loss too.' },
+    rag: { ask: /articles don.t answer/, q: 'No article answers this question. What should it do?', c: ['Guess a price', 'Say "I don\'t know"'],
+      reveal: /it abstains/i, pick: 1, why: 'Nothing passed the score gate, so it abstains.' },
+    agents: { ask: /switch the calculator off/, q: 'The calculator is off. What will it do?', c: ['Guess the answer', 'Say it cannot'],
+      reveal: /says it cannot/i, pick: 1, why: 'The allow-list blocks the call, so it does not guess.' },
+    recsys: { ask: /Three new shows, no ratings/, q: 'Nobody has rated these shows yet. Can it place them?', c: ['Yes, from their tags', 'No, never'],
+      reveal: /tags give them a first dial/i, pick: 0, why: 'Content features give a cold-start show its first dial.' },
+    scaling: { ask: /fp16 spans only/, q: 'Many of these gradients are smaller than fp16 can hold. What happens to them?', c: ['They round to 0', 'They stay as they are'],
+      reveal: /round to 0/i, pick: 0, why: 'Too small for fp16: underflow.' },
+    fairness: { ask: /^Unplug the group column/, q: 'The group column is removed. Will the gap between the groups close?', c: ['Yes, it closes', 'It barely shrinks'],
+      reveal: /only shrinks from/i, pick: 1, why: 'Other columns still carry the group: a proxy.' },
+    timeseries: { ask: /Walk-forward never peeks/, q: 'Shuffled folds say 3.12 cups of error, walk-forward says 5.44. Which will the real future agree with?', c: ['Shuffled folds', 'Walk-forward'],
+      reveal: /walk-forward was close/i, pick: 1, why: 'Shuffling let it peek at tomorrow.' },
+    rl: { ask: /pulls the tallest bar: exploitation/, q: 'If it only ever pulls the tallest bar, will it find the best machine?', c: ['Usually yes', 'Often it gets stuck'],
+      reveal: /stuck on a worse machine/i, pick: 1, why: 'Without exploring, an early lucky machine can win for good.' },
+  };
+  W5.guesses = G;
+  const asked = new Set();
+  let askEl = null, resEl = null, pending = null, resTimer = 0;
+  const stageWrap = () => $('.stagewrap');
+  function clearGuessUI() { askEl?.remove(); askEl = null; resEl?.remove(); resEl = null; pending = null; clearTimeout(resTimer); }
+  function showAsk(id, g) {
+    asked.add(id);
+    const box = document.createElement('div'); box.className = 'wl-ask' + (g.side ? ' side-' + g.side : '') + (g.phone ? ' ph-' + g.phone : ''); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Your guess');
+    box.innerHTML = `<span class="tag">Your guess first</span><p class="q">${esc(g.q)}</p><div class="row">${g.c.map((c, i) => `<button type="button" data-i="${i}">${esc(c)}</button>`).join('')}</div><button type="button" class="skip">Skip</button>`;
+    stageWrap()?.appendChild(box); askEl = box;
+    pause();
+    const close = (i) => {
+      box.remove(); if (askEl === box) askEl = null;
+      if (i != null) pending = { id, g, i };
+      play();
+    };
+    box.querySelectorAll('.row button').forEach((b) => b.addEventListener('click', () => close(+b.dataset.i)));
+    box.querySelector('.skip').addEventListener('click', () => close(null));
+    setTimeout(() => box.querySelector('.row button')?.focus({ preventScroll: true }), 30);
+  }
+  function showResult(text) {
+    const p = pending; if (!p) return; pending = null;
+    const k = typeof p.g.pick === 'function' ? p.g.pick(text) : p.g.pick;
+    const why = Array.isArray(p.g.why) ? p.g.why[k] : p.g.why;
+    const right = k === p.i;
+    resEl?.remove();
+    const el = document.createElement('div'); el.className = 'wl-res'; el.setAttribute('role', 'status');
+    el.innerHTML = `<span class="you">You said: ${esc(p.g.c[p.i])}.</span> ${right ? 'Right!' : `It was: ${esc(p.g.c[k])}.`}<br><span class="why">${esc(why || '')}</span>`;
+    stageWrap()?.appendChild(el); resEl = el;
+    clearTimeout(resTimer); resTimer = setTimeout(() => { el.remove(); if (resEl === el) resEl = null; }, 9000);
+  }
+  // a guess card left open while the learner presses play again counts as skipped
+  setInterval(() => { if (askEl && isPlaying()) { askEl.remove(); askEl = null; } }, 300);
+
+  /* ---- caption watcher (guesses + first-mention terms) ---- */
+  let lastId = null;
+  const seenTerms = new Set();
+  const capText = document.getElementById('capText');
+  function onCaption() {
+    const id = cur();
+    if (id !== lastId) { lastId = id; seenTerms.clear(); clearGuessUI(); }
+    if (!capText) return;
+    // first mention of a term stays highlighted; later ones read as plain words
+    capText.querySelectorAll('.term').forEach((s) => {
+      if (s.dataset.wl) return;
+      const k = s.textContent.trim().toLowerCase();
+      s.dataset.wl = '1';
+      if (seenTerms.has(k)) s.classList.add('wl-again'); else seenTerms.add(k);
+    });
+    const t = capText.textContent.trim();
+    const g = G[id];
+    if (!g || !t) return;
+    if (W5.ff) { if (g.ask.test(t)) asked.add(id); return; }
+    if (pending && pending.id === id && g.reveal !== 'done' && g.reveal.test(t)) showResult(t);
+    else if (!asked.has(id) && g.ask.test(t) && !askEl) showAsk(id, g);
+  }
+  if (capText) new MutationObserver(onCaption).observe(capText, { childList: true, subtree: true, characterData: true });
+  {
+    const d = ML.stage.done;
+    ML.stage.done = function () {
+      const r = d.apply(this, arguments);
+      try { const id = cur(); if (!W5.ff && pending && pending.id === id && G[id]?.reveal === 'done') showResult(''); } catch (e) {}
+      return r;
+    };
+  }
+
+  /* =====================================================================================================
+     4. Parts you can jump to: the step chips in the caption bar jump to that part, and a thin progress line
+        under the caption shows how far along the chapter is (tap it to jump). Times are scene time (ms) at which
+        each step first lights, and the chapter's "done", measured by fast-forwarding every chapter.
+     ===================================================================================================== */
+  const PARTS = {
+    sorter: [56968, { predict: 1696, error: 3834, update: 4874, test: 52494 }],
+    features: [38126, { measure: 2250, space: 4250, labels: 27786, predict: 30346 }],
+    line: [19176, { predict: 1504, loss: 3408, update: 5504 }],
+    neighbors: [36516, { distance: 2000, nearest: 3664, vote: 6570, predict: 9354 }],
+    tree: [19502, { search: 3008, best: 7808, grow: 10106 }],
+    network: [25248, { predict: 464, loss: 1504, forward: 10250, backprop: 12116, update: 12980 }],
+    downhill: [40468, { loss: 6000, predict: 9002, gradient: 12010, step: 12554, converge: 16366 }],
+    wiggle: [32454, { train: 2608, complexity: 6912, validate: 17226, select: 22132, test: 32070 }],
+    groups: [18316, { init: 4602, assign: 6506, update: 8618, converge: 17356 }],
+    pictures: [39648, { forward: 6004, probs: 6852, train: 8020, predict: 29176 }],
+    cnn: [94812, { relu: 15914, pool: 18610, train: 30804, shift: 72590 }],
+    shadows: [55084, { scale: 4602, fit: 8410, choose: 27770, recon: 32372, flag: 40686 }],
+    bigdata: [43116, { partition: 4000, map: 7306, shuffle: 10708, reduce: 15512, asof: 34408 }],
+    fast: [71214, { eval: 2602, quant: 6214, calib: 25800, prune: 38608, serve: 47606 }],
+    gan: [60518, { gen: 4682, real: 8072, fake: 11384, updD: 14296, updG: 17910 }],
+    cgan: [74810, { judge: 17502, updD: 26706, updG: 30102, eval: 57482 }],
+    bert: [65012, { embed: 2602, attn: 9402, block: 20804, mlm: 31800, nsp: 39810 }],
+    rnn: [86612, { loss: 13344, bptt: 16550, clip: 33550, test: 57886 }],
+    seq2seq: [80048, { encode: 2602, mask: 14216, cross: 17608, next: 18552, force: 37024 }],
+    vit: [84026, { patch: 2410, embed: 9112, attn: 21008, cls: 38206, check: 42408 }],
+    autoenc: [119966, { encode: 8088, decode: 11096, update: 13896, generate: 66620 }],
+    diffusion: [68398, { noise: 3610, predict: 22912, update: 25920, sample: 62582 }],
+    llmmade: [199390, { model: 40694, pretrain: 61794, sft: 90562, align: 116658 }],
+    gpt: [72732, { embed: 2602, attn: 6002, probs: 18410, sample: 23012, cache: 32808 }],
+    decoding: [112620, { probs: 2602, search: 6410, shape: 35374, cut: 60062, spec: 72068 }],
+    llama: [88406, { norm: 3002, rope: 19202, gqa: 34408, mlp: 51206, moe: 63412 }],
+    posttrain: [91436, { sft: 12612, prefs: 37756, reward: 50560, dpo: 66962 }],
+    rag: [77340, { embed: 7600, retrieve: 16116, pack: 20404, answer: 24814 }],
+    agents: [92764, { think: 5206, call: 8802, observe: 16230, answer: 32596 }],
+    recsys: [66118, { factor: 4608, evaluate: 28912, retrieve: 39220, rank: 55522 }],
+    scaling: [93228, { accum: 7610, allreduce: 14212, precision: 40916, shard: 67828 }],
+    fairness: [128208, { score: 3610, rates: 19010, fix: 59004, explain: 91208 }],
+    timeseries: [106398, { decompose: 13576, baselines: 29082, fit: 42680, forecast: 68042 }],
+    rl: [127082, { reward: 5036, update: 6940, explore: 9356, policy: 17380 }],
+  };
+  W5.parts = PARTS;
+  const reached = new Set();
+  {
+    const s0 = ML.stage.step;
+    ML.stage.step = function (x) {
+      if (x != null) { reached.add(x); W5.lastStep = x; if (W5.want && W5.want === x) W5.hit = true; }
+      const r = s0.apply(this, arguments);
+      markChips();
+      return r;
+    };
+  }
+  function markChips() {
+    document.querySelectorAll('#capSteps li').forEach((li) => {
+      li.classList.toggle('wl-seen', reached.has(li.dataset.id));
+      if (!li.dataset.wl) { li.dataset.wl = '1'; li.setAttribute('role', 'button'); li.tabIndex = 0; li.setAttribute('aria-label', 'Jump to: ' + li.textContent.trim()); }
+    });
+  }
+  // jump: start the chapter again and run its clock forward, without drawing or speaking, to the target
+  let seeking = false;
+  async function seek(target) {
+    const id = cur(); if (!id || seeking || !PARTS[id]) return;
+    seeking = true; clearGuessUI();
+    const badge = document.createElement('div'); badge.className = 'wl-jump'; badge.textContent = 'Jumping…'; stageWrap()?.appendChild(badge);
+    await new Promise((r) => setTimeout(r, 30));
+    const st = ML.stage, sayO = st.say, capO = st.caption;
+    let last = null;
+    W5.ff = true; W5.hit = false; W5.want = target.step || null;
+    try {
+      st.say = (text) => { last = text; }; st.caption = (text) => { last = text; };
+      reached.clear();
+      ML.restart();
+      if (!$('#mission')?.hidden) $('#misStart')?.click();
+      const goalT = target.t ?? Infinity, w0 = performance.now();
+      while (performance.now() - w0 < 9000) {
+        let n = 0;
+        while (n++ < 120) {                    // ~2 s of scene time per slice, 16 ms a step
+          if (W5.want ? W5.hit : st.t >= goalT) break;
+          ML._fastForward(16);
+        }
+        if (W5.want ? W5.hit : st.t >= goalT) break;
+        if (cur() !== id) break;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    } catch (e) { console.error(e); }
+    st.say = sayO; st.caption = capO;
+    W5.ff = false; W5.want = null;
+    try { ML._renderNow(); } catch (e) {}
+    if (last) try { ML.caption(last); } catch (e) {}
+    markChips();
+    badge.remove(); seeking = false;
+    play();
+  }
+  W5.seek = seek;
+  const stepsEl = document.getElementById('capSteps');
+  if (stepsEl) {
+    stepsEl.addEventListener('click', (e) => { const li = e.target.closest('li'); if (li?.dataset.id) seek({ step: li.dataset.id }); });
+    stepsEl.addEventListener('keydown', (e) => { const li = e.target.closest('li'); if (li?.dataset.id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); seek({ step: li.dataset.id }); } });
+    new MutationObserver(markChips).observe(stepsEl, { childList: true });
+  }
+  // progress line
+  const capEl = document.getElementById('cap');
+  const prog = document.createElement('div'); prog.className = 'wl-prog'; prog.hidden = true;
+  prog.setAttribute('role', 'slider'); prog.setAttribute('aria-label', 'How far along this chapter is. Tap to jump.');
+  prog.innerHTML = '<div class="rail"><div class="fill"></div></div>';
+  capEl?.appendChild(prog);
+  let progFor = null;
+  function buildTicks(id) {
+    prog.querySelectorAll('.tick').forEach((t) => t.remove());
+    const P = PARTS[id]; if (!P) return;
+    const names = {}; document.querySelectorAll('#capSteps li').forEach((li) => { names[li.dataset.id] = li.textContent.trim(); });
+    for (const [k, t] of Object.entries(P[1])) {
+      const d = document.createElement('i'); d.className = 'tick'; d.style.left = (100 * t / P[0]) + '%'; d.title = names[k] || k; prog.appendChild(d);
+    }
+  }
+  function tickProg() {
+    requestAnimationFrame(tickProg);
+    const id = cur(), P = PARTS[id];
+    const show = !!P && !document.querySelector('.app')?.classList.contains('lab');
+    if (prog.hidden === show) prog.hidden = !show;
+    if (!show) return;
+    if (progFor !== id) { progFor = id; reached.clear(); buildTicks(id); }
+    const f = Math.max(0, Math.min(1, ML.stage.t / P[0]));
+    const fill = prog.querySelector('.fill'); const w = (f * 100).toFixed(1) + '%';
+    if (fill.style.width !== w) fill.style.width = w;
+    prog.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+  }
+  requestAnimationFrame(tickProg);
+  prog.addEventListener('click', (e) => {
+    const id = cur(), P = PARTS[id]; if (!P) return;
+    const r = prog.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    seek({ t: f * P[0] });
+  });
+  // a new chapter: forget the last one's reached steps
+  window.addEventListener('hashchange', () => { reached.clear(); progFor = null; });
+
+  /* =====================================================================================================
+     5. Words on the part-1 maps. Scenes call these (guarded with ?.), so the same words sit on every map:
+        across = ears (floppy → pointy), up = size (small → big).
+     ===================================================================================================== */
+  const EARS = 'ears: floppy → pointy', SIZE = 'size: small → big';
+  function word(ctx, text, x, y, maxW, ang, o = {}) {
+    if (!(maxW > 30)) return;
+    const C = ML.stage.C || {};
+    ctx.save();
+    ctx.translate(x, y); if (ang) ctx.rotate(ang);
+    let fs = o.size || 12;
+    ctx.font = `600 ${fs}px Fredoka, system-ui, sans-serif`;
+    let w = ctx.measureText(text).width;
+    if (w > maxW) { fs = Math.max(9, fs * maxW / w); ctx.font = `600 ${fs}px Fredoka, system-ui, sans-serif`; w = ctx.measureText(text).width; }
+    if (w > maxW) { ctx.restore(); return; }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (o.halo) { ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeStyle = C.surface || '#fff'; ctx.globalAlpha *= 0.9; ctx.strokeText(text, 0, 0); ctx.globalAlpha /= 0.9; }
+    ctx.fillStyle = C.inkSoft || '#5b6670';
+    ctx.globalAlpha *= o.alpha ?? 0.95;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+  /** Axis words in the band beside a map: ears across at (ex, ey), size up at (sx, sy). */
+  ML.wl5Axes = (ctx, ex, ey, ew, sx, sy, sw, o = {}) => {
+    if (ML.words === false) return;
+    word(ctx, EARS, ex, ey, ew, 0, o);
+    word(ctx, SIZE, sx, sy, sw, -Math.PI / 2, o);
+  };
+  /** Axis words just inside a square map's bottom and left edges (maps with no band around them). */
+  ML.wl5AxesInside = (ctx, x0, y0, s, o = {}) => {
+    if (ML.words === false || !(s > 120)) return;
+    const pad = Math.max(10, Math.min(15, s * 0.03));
+    word(ctx, EARS, x0 + s / 2, y0 + s - pad, s * 0.6, 0, { size: 13, halo: true, alpha: 0.9, ...o });
+    word(ctx, SIZE, x0 + pad, y0 + s / 2, s * 0.6, -Math.PI / 2, { size: 13, halo: true, alpha: 0.9, ...o });
+  };
+  /** The decision tree's question in words, under its node box (drawn in the node's own coordinates). */
+  ML.wl5TreeQ = (ctx, axis, bw, bh, a = 1) => {
+    if (ML.words === false || !(a > 0.02)) return;
+    const narrow = bw < 92;
+    const t = axis ? (narrow ? 'Size?' : 'Small or big?') : (narrow ? 'Ears?' : 'Floppy or pointy ears?');
+    ctx.save(); ctx.globalAlpha *= a;
+    word(ctx, t, 0, bh / 2 + 9, Math.max(bw * 1.5, 48), 0, { size: 12.5, halo: true });
+    ctx.restore();
+  };
+})();
+</script>
+<!-- WML-FIVE:END -->
 </body></html>
