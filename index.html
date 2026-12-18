@@ -2268,6 +2268,10 @@
   function setStep(id) {
     if (id === curStep) return;
     curStep = id;
+    if (ML.wlStepHold?.(id, showStep)) return;
+    showStep(id);
+  }
+  function showStep(id) {
     const ol = document.getElementById('capSteps');
     if (!ol) { engStep(id); return; }
     [...ol.children].forEach((li) => { const on = li.dataset.id === id; li.classList.toggle('on', on); if (on) { li.classList.remove('pop'); void li.offsetWidth; li.classList.add('pop'); } });
@@ -48650,7 +48654,7 @@ torch.save(model.state_dict(), f"unet_{KIND}.pt")  # the page embeds these weigh
     let firstBeat = -1;
     function previewUpdate(dt) {
       if (!net) return;
-      if (!prev.job && trainOn && net.k > 0 && time - prev.at > 700) { prev.job = new DotRun(net, sch, VSEED, 25, 0); prev.jobK = net.k; prev.at = time; }
+      if (!prev.job && trainOn && net.k > 0 && time - prev.at > 700 && !(net.done && prev.jobK === net.k)) { prev.job = new DotRun(net, sch, VSEED, 25, 0); prev.jobK = net.k; prev.at = time; }
       if (prev.job) {
         prev.job.step(); prev.job.step();
         if (prev.job.done) {
@@ -96641,4 +96645,146 @@ button.lf-chip { cursor: pointer; }
 })();
 </script>
 <!-- WML-SPEED:END -->
+<!-- WML-FIX4:BEGIN — three fixes as one add-on. (1) Phones: the guess card and the "You said" note sit below the picture,
+     over the caption and the buttons, instead of over the top of the animation. (2) The step names under the caption
+     change at most once every 1.5 seconds, so a fast training loop no longer makes them flicker. A core edit (edits.json)
+     calls ML.wlStepHold; it uses ?. so the page is unchanged without this block. (3) A drawing asked for with a size
+     just below zero draws nothing instead of throwing an error (seen on small phones in the cnn and scaling chapters).
+     The fix for the diffusion chapter stalling is a core edit in edits.json, not part of this block. -->
+<style id="wlf-css">
+  .wl-ask.wlf-dock, .wl-res.wlf-dock { position: fixed; z-index: 60; transform: none; --wl-tx: 0; box-sizing: border-box; margin: 0; }
+  .wl-ask.wlf-dock { padding: 11px 12px 11px; gap: 8px; border-radius: 18px; box-shadow: 0 -6px 28px rgba(22,33,43,.22), 0 12px 30px rgba(22,33,43,.18); }
+  .wl-ask.wlf-dock .tag { display: none; }
+  .wl-ask.wlf-dock .q { font-size: 15px; line-height: 1.28; }
+  .wl-ask.wlf-dock .row { gap: 6px; align-items: center; }
+  .wl-ask.wlf-dock .row button[data-i] { flex: 1 1 0; min-width: 0; padding: 10px 8px; font-size: 13.5px; }
+  .wl-ask.wlf-dock .row .skip { flex: 0 0 auto; padding: 8px 4px 8px 6px; font-size: 13px; background: none; box-shadow: none; color: var(--ink-soft); }
+  .wl-ask.wlf-dock .row .skip:hover, .wl-ask.wlf-dock .row .skip:focus-visible { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
+  .wl-ask.wlf-dock.wlf-tight .q { font-size: 14px; }
+  .wl-ask.wlf-dock.wlf-tight .row button[data-i] { padding: 8px 6px; font-size: 12.5px; }
+  .wl-res.wlf-dock { display: flex; flex-direction: column; justify-content: center; padding: 8px 12px; font-size: 13px; line-height: 1.3; border-radius: 16px; cursor: pointer; }
+</style>
+<script id="wlf-js">
+(() => {
+  'use strict';
+  if (!window.ML || !ML.stage || ML.wlFix4) return;
+  ML.wlFix4 = true;
+  const $ = (s) => document.querySelector(s);
+  const cur = () => { try { return ML._current().id; } catch (e) { return null; } };
+  const inLab = () => !!document.querySelector('.app')?.classList.contains('lab');
+
+  // A few drawings (a cnn kernel, the robot in the scaling chapter) can be asked for with a size just below zero for
+  // one frame while a small phone's layout settles, and the canvas then throws instead of drawing nothing. Treat a
+  // negative radius as zero, which draws nothing, as it would at zero.
+  {
+    const P = CanvasRenderingContext2D.prototype, nn = (v) => (v < 0 ? 0 : v);
+    const arc = P.arc, ell = P.ellipse, rad = P.createRadialGradient;
+    P.arc = function (x, y, r, ...rest) { return arc.call(this, x, y, nn(r), ...rest); };
+    P.ellipse = function (x, y, rx, ry, ...rest) { return ell.call(this, x, y, nn(rx), nn(ry), ...rest); };
+    P.createRadialGradient = function (x0, y0, r0, x1, y1, r1) { return rad.call(this, x0, y0, nn(r0), x1, y1, nn(r1)); };
+  }
+
+  /* ---------- 1. step names: each stays lit at least HOLD ms ---------- */
+  const HOLD = 1500;
+  let shown = null, shownAt = -1e9, pend = null, timer = 0, chap = null;
+  ML.wlStepHold = (id, show) => {
+    const now = performance.now(), c = cur();
+    const fresh = c !== chap || !!ML.wl5?.ff || id == null || !document.querySelector('#capSteps li.on');
+    if (fresh || now - shownAt >= HOLD) {
+      chap = c; clearTimeout(timer); pend = null; shown = id; shownAt = now;
+      return false;                       // the core shows it now
+    }
+    pend = id; clearTimeout(timer);
+    timer = setTimeout(() => {
+      const p = pend; pend = null;
+      if (p == null || p === shown || cur() !== chap) return;
+      shown = p; shownAt = performance.now();
+      try { show(p); } catch (e) { console.error(e); }
+    }, HOLD - (now - shownAt));
+    return true;                          // held: shown when the hold ends (the newest step wins)
+  };
+
+  /* ---------- 2. phones: the guess card and the result note below the picture ---------- */
+  const phone = window.matchMedia('(max-width: 640px), (max-height: 520px)');
+  const isPhone = () => phone.matches && !inLab();
+  function rectOf(sel) { const el = $(sel); if (!el || !el.offsetParent) return null; const r = el.getBoundingClientRect(); return r.width > 0 ? r : null; }
+  /** Where the docked box goes: across the picture's width, starting at the top of the caption. */
+  function dockArea() {
+    const st = rectOf('.stagewrap') || rectOf('#stage'), cap = rectOf('#cap');
+    if (!st) return null;
+    const vh = window.visualViewport ? window.visualViewport.height : innerHeight;
+    const left = Math.max(6, st.left), right = Math.min(innerWidth - 6, st.right);
+    const top = cap ? cap.top : st.bottom + 6;
+    return { left, width: right - left, top, vh, stBottom: st.bottom, cap };
+  }
+  function placeAsk(box) {
+    if (!box.isConnected) return;
+    if (!isPhone()) { unDock(box); return; }
+    const A = dockArea(); if (!A) return;
+    if (!box.classList.contains('wlf-dock')) {
+      box.classList.add('wlf-dock');
+      const row = box.querySelector('.row'), skip = box.querySelector('.skip');
+      if (row && skip && skip.parentNode !== row) { box.dataset.wlfSkip = '1'; row.appendChild(skip); }
+    }
+    box.style.left = A.left + 'px'; box.style.width = A.width + 'px'; box.style.right = 'auto'; box.style.bottom = 'auto';
+    box.classList.remove('wlf-tight');
+    let h = box.offsetHeight;
+    if (A.top + h > A.vh - 6) { box.classList.add('wlf-tight'); h = box.offsetHeight; }
+    box.style.top = Math.max(8, Math.min(A.top, A.vh - 6 - h)) + 'px';
+  }
+  function unDock(box) {
+    if (!box.classList.contains('wlf-dock')) return;
+    box.classList.remove('wlf-dock', 'wlf-tight');
+    for (const k of ['left', 'width', 'right', 'bottom', 'top', 'minHeight']) box.style[k] = '';
+    if (box.dataset.wlfSkip) { const skip = box.querySelector('.row .skip'); if (skip) box.appendChild(skip); delete box.dataset.wlfSkip; }
+  }
+  let resCapText = '', resBorn = 0;
+  function placeRes(el) {
+    if (!el.isConnected) return;
+    if (!isPhone()) { unDock(el); return; }
+    const A = dockArea(); if (!A) return;
+    el.classList.add('wlf-dock');
+    el.style.left = A.left + 'px'; el.style.width = A.width + 'px'; el.style.right = 'auto'; el.style.bottom = 'auto';
+    el.style.minHeight = (A.cap ? Math.round(A.cap.height) : 0) + 'px';
+    const h = el.offsetHeight;
+    el.style.top = Math.max(8, Math.min(A.top, A.vh - 6 - h)) + 'px';
+  }
+  function hideRes(el) { el.style.display = 'none'; }
+  function placeAll() {
+    document.querySelectorAll('.wl-ask').forEach(placeAsk);
+    document.querySelectorAll('.wl-res').forEach((el) => { if (el.style.display !== 'none') placeRes(el); });
+  }
+  const wrap = $('.stagewrap');
+  if (wrap) {
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) {
+        if (!(n instanceof HTMLElement)) continue;
+        if (n.classList.contains('wl-ask')) placeAsk(n);
+        else if (n.classList.contains('wl-res')) {
+          resCapText = $('#capText')?.textContent.trim() || ''; resBorn = performance.now();
+          placeRes(n);
+          n.addEventListener('click', () => { if (n.classList.contains('wlf-dock')) hideRes(n); });
+        }
+      }
+    }).observe(wrap, { childList: true });
+  }
+  // on a phone the note covers the caption, so it steps aside for the next caption (after 3.5 s at least)
+  const capText = $('#capText');
+  if (capText) new MutationObserver(() => {
+    const el = $('.wl-res.wlf-dock'); if (!el || el.style.display === 'none') return;
+    const t = capText.textContent.trim();
+    if (t && t !== resCapText) {
+      const wait = 3500 - (performance.now() - resBorn);
+      if (wait <= 0) hideRes(el); else setTimeout(() => { if (el.isConnected) hideRes(el); }, wait);
+    }
+  }).observe(capText, { childList: true, subtree: true, characterData: true });
+  let rz = 0;
+  const onResize = () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(placeAll); };
+  window.addEventListener('resize', onResize);
+  setInterval(() => { if (document.querySelector('.wlf-dock')) placeAll(); }, 400);   // the caption or tray may move under it
+  window.visualViewport?.addEventListener('resize', onResize);
+  phone.addEventListener?.('change', onResize);
+})();
+</script>
+<!-- WML-FIX4:END -->
 </body></html>
